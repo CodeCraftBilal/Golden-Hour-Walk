@@ -3,18 +3,17 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
-import { CameraViewMode, PairTrackingState } from '../types/scene';
+import { CameraViewMode, MovementMode, PairTrackingState } from '../types/scene';
 
 interface CameraRigProps {
   cameraMode: CameraViewMode;
+  movementMode: MovementMode;
   resetNonce: number;
   trackingRef: MutableRefObject<PairTrackingState>;
   isSoftwareGl: boolean;
 }
 
 interface PresetSpec {
-  // Local offset expressed in the walking pair's coordinate frame:
-  // forward (+), right (+), up (+)
   forward: number;
   right: number;
   up: number;
@@ -24,16 +23,14 @@ interface PresetSpec {
 }
 
 const CAMERA_PRESETS: Record<CameraViewMode, PresetSpec> = {
-  // Default Third-Person Follow: frames both man & dog strolling into the golden-hour park
   follow: {
-    forward: -4.2,
+    forward: -4.4,
     right: 1.55,
-    up: 2.25,
+    up: 2.35,
     lookUp: 1.05,
     lookForward: 0.75,
     fov: 44,
   },
-  // Front View: glides smoothly ahead of the pair looking back at their faces & dog
   front: {
     forward: 4.15,
     right: 1.05,
@@ -42,7 +39,6 @@ const CAMERA_PRESETS: Record<CameraViewMode, PresetSpec> = {
     lookForward: -0.1,
     fov: 42,
   },
-  // Cinematic Side Tracking: lateral dolly framing synchronized stride + mountain backdrop
   side: {
     forward: 0.45,
     right: 4.5,
@@ -51,7 +47,6 @@ const CAMERA_PRESETS: Record<CameraViewMode, PresetSpec> = {
     lookForward: 0.15,
     fov: 40,
   },
-  // Intimate Close-Up: warm portrait of both the young man and his Golden Retriever
   closeup: {
     forward: 2.35,
     right: 1.35,
@@ -62,19 +57,20 @@ const CAMERA_PRESETS: Record<CameraViewMode, PresetSpec> = {
   },
 };
 
-// Scratch vectors for zero-GC camera damping
 const _desiredPos = new THREE.Vector3();
 const _desiredTarget = new THREE.Vector3();
 const _deltaMove = new THREE.Vector3();
 const _prevAnchor = new THREE.Vector3();
 
 /**
- * Smooth exponential-damping camera controller with Follow, Front, Side, and Close-Up presets.
- * Supports full OrbitControls mouse drag and scroll zoom relative to the moving characters
- * so manual exploration never fights the follow camera, plus smooth Reset Camera return.
+ * Smooth exponential-damping camera controller supporting Follow, Front, Side, and Close-Up presets.
+ * In Trail mode, gracefully orbits to keep the ideal preset angle along curves.
+ * In Free-Roam mode, smoothly carries the camera with the characters without fighting camera-relative steering,
+ * while still gliding smoothly to any chosen camera preset or Reset Camera click.
  */
 export function CameraRig({
   cameraMode,
+  movementMode,
   resetNonce,
   trackingRef,
   isSoftwareGl,
@@ -87,11 +83,18 @@ export function CameraRig({
   const manualOrbitActiveRef = useRef(false);
   const transitionActiveRef = useRef(true);
 
-  // Trigger smooth camera transition whenever mode changes or Reset Camera is clicked
   useEffect(() => {
     manualOrbitActiveRef.current = false;
     transitionActiveRef.current = true;
   }, [cameraMode, resetNonce]);
+
+  // When switching back to guided trail mode, re-enable smooth cinematic follow
+  useEffect(() => {
+    if (movementMode === 'trail') {
+      manualOrbitActiveRef.current = false;
+      transitionActiveRef.current = true;
+    }
+  }, [movementMode]);
 
   const computePresetTargets = (
     track: PairTrackingState,
@@ -119,7 +122,6 @@ export function CameraRig({
 
     const spec = CAMERA_PRESETS[cameraMode];
 
-    // Snap immediately on very first frame so initial load starts in ideal framing
     if (!initializedRef.current) {
       computePresetTargets(track, spec, _desiredPos, _desiredTarget);
       camera.position.copy(_desiredPos);
@@ -141,10 +143,17 @@ export function CameraRig({
     camera.position.add(_deltaMove);
     controls.target.add(_deltaMove);
 
-    // If user hasn't manually orbited away, smoothly damp toward the active preset framing
-    if (!userInteractingRef.current && !manualOrbitActiveRef.current) {
+    // In Trail mode: continuously damp to preset unless manually orbiting.
+    // In Free-Roam mode: damp cleanly during preset/reset transitions, then hold the user's viewing angle
+    // so WASD / Arrow / Joystick movement stays rock-steady and intuitive!
+    const shouldDampPreset =
+      !userInteractingRef.current &&
+      ((movementMode === 'trail' && !manualOrbitActiveRef.current) ||
+        transitionActiveRef.current);
+
+    if (shouldDampPreset) {
       computePresetTargets(track, spec, _desiredPos, _desiredTarget);
-      const lambda = transitionActiveRef.current ? 4.2 : 2.6;
+      const lambda = transitionActiveRef.current ? 4.4 : 2.6;
       const alpha = 1 - Math.exp(-lambda * dt);
 
       camera.position.lerp(_desiredPos, alpha);
@@ -160,7 +169,7 @@ export function CameraRig({
 
       if (
         transitionActiveRef.current &&
-        camera.position.distanceTo(_desiredPos) < 0.08
+        camera.position.distanceTo(_desiredPos) < 0.09
       ) {
         transitionActiveRef.current = false;
       }
@@ -177,7 +186,7 @@ export function CameraRig({
       dampingFactor={0.07}
       enablePan={false}
       minDistance={1.8}
-      maxDistance={15}
+      maxDistance={18}
       minPolarAngle={0.22}
       maxPolarAngle={Math.PI * 0.475}
       rotateSpeed={0.75}

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
-import { CameraViewMode } from './types/scene';
+import { CameraViewMode, MoveInputState, MovementMode } from './types/scene';
 import { ParkScene } from './scene/ParkScene';
 import { ControlOverlay } from './components/ControlOverlay';
+import { ActiveDirections } from './components/MovementControls';
 import { AmbientParkAudio, detectSoftwareGl, playDogBark } from './utils/webgl';
 
 export default function App() {
   const [isWalking, setIsWalking] = useState(true);
+  const [movementMode, setMovementMode] = useState<MovementMode>('trail');
   const [walkSpeed, setWalkSpeed] = useState(1.0);
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('follow');
   const [barkNonce, setBarkNonce] = useState(0);
@@ -15,6 +17,20 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [feedbackText, setFeedbackText] = useState<string | null>(null);
+  const [activeKeys, setActiveKeys] = useState<ActiveDirections>({
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+  });
+
+  // Mutable input sources combined into moveInputRef without causing per-frame React re-renders
+  const keyStateRef = useRef<ActiveDirections>({ up: false, down: false, left: false, right: false });
+  const btnStateRef = useRef<ActiveDirections>({ up: false, down: false, left: false, right: false });
+  const joyStateRef = useRef<MoveInputState>({ x: 0, y: 0 });
+  const moveInputRef = useRef<MoveInputState>({ x: 0, y: 0 });
+  const movementModeRef = useRef<MovementMode>(movementMode);
+  movementModeRef.current = movementMode;
 
   const feedbackTimerRef = useRef<number | null>(null);
   const ambientAudioRef = useRef<AmbientParkAudio | null>(null);
@@ -44,13 +60,140 @@ export default function App() {
     }, 1800);
   }, []);
 
+  const recomputeMoveVector = useCallback(
+    (autoSwitchToRoam: boolean) => {
+      const k = keyStateRef.current;
+      const b = btnStateRef.current;
+      const j = joyStateRef.current;
+
+      const up = k.up || b.up;
+      const down = k.down || b.down;
+      const left = k.left || b.left;
+      const right = k.right || b.right;
+
+      const digitalX = (right ? 1 : 0) - (left ? 1 : 0);
+      const digitalY = (up ? 1 : 0) - (down ? 1 : 0);
+
+      const x = THREE.MathUtils.clamp(digitalX + j.x, -1, 1);
+      const y = THREE.MathUtils.clamp(digitalY + j.y, -1, 1);
+      moveInputRef.current.x = x;
+      moveInputRef.current.y = y;
+
+      setActiveKeys((prev) =>
+        prev.up === up && prev.down === down && prev.left === left && prev.right === right
+          ? prev
+          : { up, down, left, right },
+      );
+
+      if (autoSwitchToRoam && Math.hypot(x, y) > 0.05 && movementModeRef.current !== 'roam') {
+        setMovementMode('roam');
+        showFeedback('Free-roam park exploration');
+      }
+    },
+    [showFeedback],
+  );
+
+  // Global keyboard controls (WASD & Arrow Keys)
+  useEffect(() => {
+    const mapKeyToDir = (code: string): keyof ActiveDirections | null => {
+      switch (code) {
+        case 'KeyW':
+        case 'ArrowUp':
+          return 'up';
+        case 'KeyS':
+        case 'ArrowDown':
+          return 'down';
+        case 'KeyA':
+        case 'ArrowLeft':
+          return 'left';
+        case 'KeyD':
+        case 'ArrowRight':
+          return 'right';
+        default:
+          return null;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const dir = mapKeyToDir(e.code);
+      if (!dir) return;
+      e.preventDefault();
+      if (!keyStateRef.current[dir]) {
+        keyStateRef.current[dir] = true;
+        recomputeMoveVector(true);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const dir = mapKeyToDir(e.code);
+      if (!dir) return;
+      if (keyStateRef.current[dir]) {
+        keyStateRef.current[dir] = false;
+        recomputeMoveVector(false);
+      }
+    };
+
+    const onBlur = () => {
+      keyStateRef.current = { up: false, down: false, left: false, right: false };
+      btnStateRef.current = { up: false, down: false, left: false, right: false };
+      joyStateRef.current = { x: 0, y: 0 };
+      recomputeMoveVector(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [recomputeMoveVector]);
+
+  const handleButtonDirectionChange = useCallback(
+    (dir: keyof ActiveDirections, pressed: boolean) => {
+      btnStateRef.current[dir] = pressed;
+      recomputeMoveVector(pressed);
+    },
+    [recomputeMoveVector],
+  );
+
+  const handleJoystickChange = useCallback(
+    (vec: MoveInputState) => {
+      joyStateRef.current.x = vec.x;
+      joyStateRef.current.y = vec.y;
+      recomputeMoveVector(Math.hypot(vec.x, vec.y) > 0.08);
+    },
+    [recomputeMoveVector],
+  );
+
   const handleToggleWalk = useCallback(() => {
+    if (movementModeRef.current === 'roam') {
+      setMovementMode('trail');
+      setIsWalking(true);
+      showFeedback('Switched to Auto Trail walk');
+      return;
+    }
     setIsWalking((prev) => {
       const next = !prev;
       showFeedback(next ? 'Resumed walking' : 'Paused — Idle mode');
       return next;
     });
   }, [showFeedback]);
+
+  const handleMovementModeChange = useCallback(
+    (mode: MovementMode) => {
+      setMovementMode(mode);
+      if (mode === 'trail') {
+        setIsWalking(true);
+        showFeedback('Auto Trail walk along park path');
+      } else {
+        showFeedback('Explore mode — use WASD, Arrows, or Joystick');
+      }
+    },
+    [showFeedback],
+  );
 
   const handleBark = useCallback(() => {
     setBarkNonce((n) => n + 1);
@@ -131,11 +274,13 @@ export default function App() {
           >
             <ParkScene
               isWalking={isWalking}
+              movementMode={movementMode}
               walkSpeed={walkSpeed}
               cameraMode={cameraMode}
               barkNonce={barkNonce}
               resetCameraNonce={resetCameraNonce}
               isSoftwareGl={isSoftwareGl}
+              moveInputRef={moveInputRef}
               onToggleWalk={handleToggleWalk}
               onBarkClick={handleBark}
             />
@@ -143,19 +288,24 @@ export default function App() {
         )}
       </div>
 
-      {/* Sibling Collapsible HUD Overlay */}
+      {/* Sibling Collapsible HUD & Movement Controls */}
       <ControlOverlay
         isWalking={isWalking}
+        movementMode={movementMode}
         walkSpeed={walkSpeed}
         cameraMode={cameraMode}
         soundEnabled={soundEnabled}
         feedbackText={feedbackText}
+        activeKeys={activeKeys}
         onToggleWalk={handleToggleWalk}
+        onMovementModeChange={handleMovementModeChange}
         onSpeedChange={setWalkSpeed}
         onCameraModeChange={handleCameraModeChange}
         onBark={handleBark}
         onResetCamera={handleResetCamera}
         onToggleSound={handleToggleSound}
+        onButtonDirectionChange={handleButtonDirectionChange}
+        onJoystickChange={handleJoystickChange}
       />
     </main>
   );

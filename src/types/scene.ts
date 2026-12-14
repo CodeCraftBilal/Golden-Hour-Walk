@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 
 export type CameraViewMode = 'follow' | 'front' | 'side' | 'closeup';
+export type MovementMode = 'trail' | 'roam';
+
+export interface MoveInputState {
+  /** Horizontal input: -1 (left / A) to +1 (right / D) */
+  x: number;
+  /** Vertical input: -1 (backward / S) to +1 (forward / W) */
+  y: number;
+}
 
 export interface PairTrackingState {
   position: THREE.Vector3;
@@ -15,6 +23,7 @@ export interface PairTrackingState {
 
 export interface SceneControlState {
   isWalking: boolean;
+  movementMode: MovementMode;
   walkSpeed: number;
   cameraMode: CameraViewMode;
   barkNonce: number;

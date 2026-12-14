@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { MutableRefObject, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { CameraViewMode, PairTrackingState } from '../types/scene';
+import {
+  CameraViewMode,
+  MoveInputState,
+  MovementMode,
+  PairTrackingState,
+} from '../types/scene';
 import { samplePathFrame, walkSurfaceHeightAt } from './pathMath';
 import { SkyAndClouds, SUN_DIRECTION } from './environment/SkyAndClouds';
 import { ParkTerrain } from './environment/ParkTerrain';
@@ -14,11 +19,13 @@ import { CameraRig } from './CameraRig';
 
 interface ParkSceneProps {
   isWalking: boolean;
+  movementMode: MovementMode;
   walkSpeed: number;
   cameraMode: CameraViewMode;
   barkNonce: number;
   resetCameraNonce: number;
   isSoftwareGl: boolean;
+  moveInputRef: MutableRefObject<MoveInputState>;
   onToggleWalk: () => void;
   onBarkClick: () => void;
 }
@@ -110,11 +117,13 @@ function SoftwareFramePacer({ enabled }: { enabled: boolean }) {
  */
 export function ParkScene({
   isWalking,
+  movementMode,
   walkSpeed,
   cameraMode,
   barkNonce,
   resetCameraNonce,
   isSoftwareGl,
+  moveInputRef,
   onToggleWalk,
   onBarkClick,
 }: ParkSceneProps) {
@@ -196,11 +205,13 @@ export function ParkScene({
       <ParkFoliage />
       <AmbientWildlife trackingRef={trackingRef} />
 
-      {/* Animated Young Man, Loyal Dog & Dynamic Leash */}
+      {/* Animated Young Man, Spotted Puppy & Retractable Leash */}
       <WalkingPair
         isWalking={isWalking}
+        movementMode={movementMode}
         walkSpeed={walkSpeed}
         barkNonce={barkNonce}
+        moveInputRef={moveInputRef}
         onToggleWalk={onToggleWalk}
         onBarkClick={onBarkClick}
         trackingRef={trackingRef}
@@ -209,6 +220,7 @@ export function ParkScene({
       {/* Smooth Damped Multi-Mode Camera & OrbitControls */}
       <CameraRig
         cameraMode={cameraMode}
+        movementMode={movementMode}
         resetNonce={resetCameraNonce}
         trackingRef={trackingRef}
         isSoftwareGl={isSoftwareGl}

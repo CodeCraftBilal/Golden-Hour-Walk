@@ -6,6 +6,7 @@ import {
   BRIDGE_HALF_LENGTH,
   BRIDGE_HALF_WIDTH,
   bridgeDeckHeightAtAlong,
+  DOCK_FRAME,
   groundHeightAt,
   LAKE_CENTER,
   LAKE_RADIUS_X,
@@ -529,9 +530,9 @@ export function WaterAndBridge() {
     }
   });
 
-  // Lakeside dock position on the calm eastern lake cove facing the center of the lake
-  const dockX = LAKE_CENTER.x + LAKE_RADIUS_X * 0.96;
-  const dockZ = LAKE_CENTER.y + 1.4;
+  // Lakeside dock position synced directly with DOCK_FRAME for walkable free-roam alignment
+  const dockX = DOCK_FRAME.anchorX;
+  const dockZ = DOCK_FRAME.anchorZ;
 
   return (
     <group>
